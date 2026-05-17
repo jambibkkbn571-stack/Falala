@@ -1,0 +1,1091 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Penyusun & Penghancur Bata 3D Sensor Kamera Hand Rig</title>
+    <!-- Tailwind CSS untuk UI Modern -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome untuk Icon -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Three.js (Grafis 3D) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Cannon.js (Fisika 3D) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+    
+    <!-- MediaPipe untuk Pelacakan Tangan melalui Kamera -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0b0f19;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 10;
+        }
+        /* Style untuk video preview melayang */
+        #webcam-container {
+            position: absolute;
+            bottom: 25px;
+            right: 25px;
+            width: 240px;
+            height: 180px;
+            border-radius: 16px;
+            overflow: hidden;
+            border: 3px solid #3b82f6;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+            z-index: 50;
+            transform: scaleX(-1); /* Mirror camera */
+            background-color: #111827;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        #webcam-container.minimized {
+            width: 90px;
+            height: 68px;
+            border-color: #4b5563;
+        }
+        #webcam-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            opacity: 0.85;
+        }
+        #webcam-video {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- CONTAINER UTAMA UNTUK GAME 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- UI OVERLAY -->
+    <div class="absolute top-0 left-0 w-full p-4 md:p-6 z-20 flex flex-col md:flex-row justify-between items-start pointer-events-none gap-4">
+        
+        <!-- Panel Info & Status Sensor -->
+        <div class="bg-slate-900/95 backdrop-blur-lg border border-slate-700/50 p-5 rounded-2xl shadow-2xl max-w-sm pointer-events-auto flex flex-col gap-3 text-white">
+            <div class="flex items-center gap-3">
+                <div class="p-2.5 bg-gradient-to-tr from-blue-600 to-cyan-500 rounded-xl shadow-lg shadow-blue-500/35">
+                    <i class="fa-solid fa-hand-sparkles text-lg text-white"></i>
+                </div>
+                <div>
+                    <h1 class="text-md font-extrabold tracking-wide bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-300">INTERAKTIF TANGAN 3D</h1>
+                    <p class="text-[11px] text-blue-400 font-semibold uppercase tracking-wider">Physics Brick Sandbox</p>
+                </div>
+            </div>
+
+            <hr class="border-slate-800">
+
+            <!-- Indikator Status Sensor Kamera -->
+            <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-400">Status Sensor Tangan:</span>
+                <span id="camera-status" class="flex items-center gap-1.5 font-bold text-amber-500">
+                    <span class="h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse"></span>
+                    Menghubungkan Kamera...
+                </span>
+            </div>
+
+            <!-- Panduan Gerakan Tangan Realistis -->
+            <div class="bg-slate-950/80 p-3 rounded-xl flex flex-col gap-2.5 text-xs text-slate-300 border border-slate-800/80">
+                <span class="font-bold text-amber-400 flex items-center gap-1"><i class="fa-solid fa-circle-play"></i> CARA BERMAIN:</span>
+                <div class="flex items-start gap-2.5">
+                    <span class="bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded border border-emerald-500/30 font-bold text-[10px] mt-0.5">JEPIT JARI</span>
+                    <span class="leading-relaxed">Satukan <strong>Jempol & Telunjuk</strong> di udara untuk menjepit, menarik, atau melahirkan bata baru!</span>
+                </div>
+                <div class="flex items-start gap-2.5">
+                    <span class="bg-red-500/20 text-red-400 px-2 py-0.5 rounded border border-red-500/30 font-bold text-[10px] mt-0.5">TINJU KENCANG</span>
+                    <span class="leading-relaxed">Kepalkan tangan Anda untuk menghantam dan <strong>meledakkan</strong> susunan bata!</span>
+                </div>
+                <hr class="border-slate-800/50 my-0.5">
+                <span class="text-slate-400 italic flex items-center gap-1"><i class="fa-solid fa-circle-info"></i> Tangan virtual 3D di game akan meniru persis jemari Anda!</span>
+            </div>
+
+            <!-- Info Status Game -->
+            <div class="text-xs flex justify-between text-slate-400 bg-slate-950/40 p-2.5 rounded-lg border border-slate-800/30">
+                <span>Bata: <strong id="brick-count" class="text-white">0</strong></span>
+                <span>Mode: <strong id="current-mode" class="text-blue-400 font-bold">Inisialisasi</strong></span>
+            </div>
+        </div>
+
+        <!-- Panel Kontrol Aksi & Generator -->
+        <div class="bg-slate-900/95 backdrop-blur-lg border border-slate-700/50 p-5 rounded-2xl shadow-2xl pointer-events-auto flex flex-col gap-3 text-white w-full md:w-auto md:min-w-[280px]">
+            <h2 class="text-xs font-bold tracking-wider text-slate-400 uppercase"><i class="fa-solid fa-cubes mr-1"></i> Bangun Instan</h2>
+            
+            <div class="grid grid-cols-3 gap-2">
+                <button onclick="generateStructure('wall')" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 p-2.5 rounded-xl text-center transition flex flex-col items-center gap-1">
+                    <i class="fa-solid fa-border-all text-blue-400 text-lg"></i>
+                    <span class="text-[10px] font-bold">TEMBOK</span>
+                </button>
+                <button onclick="generateStructure('tower')" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 p-2.5 rounded-xl text-center transition flex flex-col items-center gap-1">
+                    <i class="fa-solid fa-gopuran text-amber-400 text-lg"></i>
+                    <span class="text-[10px] font-bold">MENARA</span>
+                </button>
+                <button onclick="generateStructure('pyramid')" class="bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 p-2.5 rounded-xl text-center transition flex flex-col items-center gap-1">
+                    <i class="fa-solid fa-shapes text-emerald-400 text-lg"></i>
+                    <span class="text-[10px] font-bold">PIRAMID</span>
+                </button>
+            </div>
+
+            <hr class="border-slate-800">
+
+            <h2 class="text-xs font-bold tracking-wider text-slate-400 uppercase"><i class="fa-solid fa-palette mr-1"></i> Warna Bata Baru</h2>
+            
+            <!-- Palet Warna Modern -->
+            <div class="flex gap-2.5 justify-center py-1 bg-slate-950/30 p-2 rounded-xl border border-slate-800/50">
+                <button onclick="setBrickColor('#f87171')" class="w-7 h-7 rounded-full bg-red-400 border-2 border-white cursor-pointer color-btn" id="btn-color-red"></button>
+                <button onclick="setBrickColor('#fbbf24')" class="w-7 h-7 rounded-full bg-amber-400 border-2 border-transparent hover:border-white cursor-pointer color-btn"></button>
+                <button onclick="setBrickColor('#34d399')" class="w-7 h-7 rounded-full bg-emerald-400 border-2 border-transparent hover:border-white cursor-pointer color-btn"></button>
+                <button onclick="setBrickColor('#60a5fa')" class="w-7 h-7 rounded-full bg-blue-400 border-2 border-transparent hover:border-white cursor-pointer color-btn"></button>
+                <button onclick="setBrickColor('#a78bfa')" class="w-7 h-7 rounded-full bg-purple-400 border-2 border-transparent hover:border-white cursor-pointer color-btn"></button>
+            </div>
+
+            <!-- Tombol Sapu Bersih -->
+            <button onclick="clearAllBricks()" class="w-full mt-1 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-lg shadow-red-950/40">
+                <i class="fa-solid fa-dumpster-fire"></i> BERSIHKAN SEMUA BATA
+            </button>
+        </div>
+    </div>
+
+    <!-- FLOATING PREVIEW WEBCAM (SINKRONISASI TANGAN) -->
+    <div id="webcam-container">
+        <video id="webcam-video" autoplay playsinline></video>
+        <canvas id="webcam-canvas"></canvas>
+        <button id="toggle-cam-size" class="absolute top-1.5 right-1.5 bg-slate-950/80 text-white p-1.5 rounded-lg text-[10px] z-50 pointer-events-auto hover:bg-black transition border border-slate-800">
+            <i class="fa-solid fa-compress-alt" id="cam-toggle-icon"></i>
+        </button>
+    </div>
+
+    <!-- PINTU MASUK GAME (IZIN KAMERA) -->
+    <div id="start-overlay" class="absolute inset-0 bg-slate-950/90 backdrop-blur-xl z-50 flex flex-col justify-center items-center text-white p-6 transition-all duration-500">
+        <div class="max-w-md text-center flex flex-col items-center gap-6 bg-slate-900/80 p-8 rounded-3xl border border-slate-800 shadow-2xl">
+            <div class="w-20 h-20 bg-gradient-to-tr from-blue-500 to-indigo-600 text-white rounded-3xl flex items-center justify-center text-3xl shadow-xl shadow-blue-500/20 rotate-12">
+                <i class="fa-solid fa-hands-holding-child"></i>
+            </div>
+            <div>
+                <h2 class="text-2xl font-black mb-2 tracking-tight">KONTROL TANGAN 3D REAL-TIME</h2>
+                <p class="text-sm text-slate-400 leading-relaxed">Nikmati pengalaman mengendalikan tangan virtual 3D yang menirukan gerakan tangan Anda secara presisi dengan sensor kamera.</p>
+            </div>
+            <div class="flex flex-col gap-3 w-full">
+                <button onclick="startAppWithCamera()" class="w-full bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-400 hover:to-indigo-500 text-white font-extrabold py-4 px-6 rounded-2xl transition shadow-lg shadow-indigo-500/35 flex items-center justify-center gap-2 text-sm">
+                    <i class="fa-solid fa-video"></i> AKTIFKAN SENSOR KAMERA
+                </button>
+                <button onclick="startAppMouseOnly()" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold py-3.5 px-6 rounded-2xl transition border border-slate-700/50 text-xs">
+                    Gunakan Simulasi Mouse Saja
+                </button>
+            </div>
+            <p class="text-[11px] text-slate-500 italic">Sensor berjalan lokal sepenuhnya di browser Anda demi privasi dan kecepatan tinggi.</p>
+        </div>
+    </div>
+
+    <!-- LOGIKA UTAMA SENSOR DAN MODEL TANGAN 3D -->
+    <script>
+        // --- KONFIGURASI GAME & STATE ---
+        let scene, camera, renderer, physicsWorld;
+        let bricks = [];
+        let particles = [];
+        let selectedColor = 0xf87171; // Merah Pastel Modern
+        
+        let isCameraActive = false;
+        let cameraUtilsInstance = null;
+        
+        // --- HAND MODEL 3D RIG (Tangan Robot Kustom) ---
+        let handGroup; // Group Three.js penampung seluruh bagian tangan
+        let handJointMeshes = []; // Mengindeks mesh persendian 3D
+        let handJointBones = {}; // Menyimpan objek visual untuk setiap sendi
+        let fingerConnections = [
+            [0, 1, 2, 3, 4],       // Jempol (Pergelangan -> Ujung)
+            [0, 5, 6, 7, 8],       // Telunjuk
+            [0, 9, 10, 11, 12],    // Jari Tengah
+            [0, 13, 14, 15, 16],   // Jari Manis
+            [0, 17, 18, 19, 20]    // Kelingking
+        ];
+
+        let pointerTargetPos = new THREE.Vector3(0, 5, 0);
+        let pointerCurrentPos = new THREE.Vector3(0, 5, 0);
+        
+        // Deteksi State Gestur
+        let lastFistState = false;
+        let heldBrick = null;
+        let heldJoint = null;
+        let grabJointBody = null;
+        let audioCtx = null;
+
+        // Mouse Fallback State
+        let isMouseDown = false;
+        let mousePos = new THREE.Vector2();
+        let raycaster = new THREE.Raycaster();
+        let planeForMouse = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+        // --- SISTEM PEMBANGUN AUDIO SINTESIS ---
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function playPopSound() {
+            if (!audioCtx) return;
+            let osc = audioCtx.createOscillator();
+            let gainNode = audioCtx.createGain();
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(260, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(600, audioCtx.currentTime + 0.08);
+            gainNode.gain.setValueAtTime(0.12, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function playExplosionSound() {
+            if (!audioCtx) return;
+            let bufferSize = audioCtx.sampleRate * 0.35;
+            let buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            let data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+            let noiseNode = audioCtx.createBufferSource();
+            noiseNode.buffer = buffer;
+            let filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(400, audioCtx.currentTime);
+            filter.frequency.exponentialRampToValueAtTime(12, audioCtx.currentTime + 0.3);
+            let gainNode = audioCtx.createGain();
+            gainNode.gain.setValueAtTime(0.35, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+            noiseNode.connect(filter);
+            filter.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            noiseNode.start();
+            noiseNode.stop(audioCtx.currentTime + 0.3);
+        }
+
+        // --- INISIALISASI SCENE 3D & FISIKA ---
+        function init3DAndPhysics() {
+            const container = document.getElementById('canvas-container');
+
+            // 1. Setup Three.js Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0c14);
+            scene.fog = new THREE.FogExp2(0x0a0c14, 0.015);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 14, 22);
+            camera.lookAt(0, 3, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // 2. Setup Cahaya Artistik
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+            dirLight.position.set(15, 35, 15);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 0.5;
+            dirLight.shadow.camera.far = 100;
+            const d = 22;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            // Lampu panggung neon biru cerah
+            const spotLight = new THREE.SpotLight(0x3b82f6, 4, 35, Math.PI / 4, 0.6, 1);
+            spotLight.position.set(0, 25, 0);
+            spotLight.target.position.set(0, 0, 0);
+            scene.add(spotLight);
+
+            // 3. Setup Cannon.js Dunia Fisika
+            physicsWorld = new CANNON.World();
+            physicsWorld.gravity.set(0, -26, 0);
+            physicsWorld.broadphase = new CANNON.NaiveBroadphase();
+            physicsWorld.solver.iterations = 12;
+
+            // 4. Lantai Visual dan Fisika
+            const groundGeo = new THREE.PlaneGeometry(100, 100);
+            const groundMat = new THREE.MeshStandardMaterial({ 
+                color: 0x111827, 
+                roughness: 0.85,
+                metalness: 0.15
+            });
+            const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+            groundMesh.rotation.x = -Math.PI / 2;
+            groundMesh.receiveShadow = true;
+            scene.add(groundMesh);
+
+            // Grid Lantai Cyberpunk Neon
+            const gridHelper = new THREE.GridHelper(50, 25, 0x1e293b, 0x111827);
+            gridHelper.position.y = 0.01;
+            scene.add(gridHelper);
+
+            const groundShape = new CANNON.Plane();
+            const groundBody = new CANNON.Body({ mass: 0 });
+            groundBody.addShape(groundShape);
+            groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+            physicsWorld.addBody(groundBody);
+
+            // 5. PEMBUATAN MODEL TANGAN 3D SENSOR (RIGGED HAND)
+            buildRiggedHand();
+
+            // Dummy Body Cannon.js untuk sendi klem penarik bata
+            grabJointBody = new CANNON.Body({ mass: 0 });
+            grabJointBody.collisionFilterGroup = 0;
+            grabJointBody.collisionFilterMask = 0;
+            physicsWorld.addBody(grabJointBody);
+
+            // Mulai render frame konstan
+            animate();
+
+            // Event Window & Kendali Cadangan
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mousedown', onMouseDown);
+            window.addEventListener('mouseup', onMouseUp);
+            window.addEventListener('contextmenu', e => e.preventDefault());
+            window.addEventListener('keydown', onKeyDown);
+        }
+
+        // --- MEMBUAT ANATOMI MODEL TANGAN 3D REALISTIS ---
+        function buildRiggedHand() {
+            handGroup = new THREE.Group();
+            scene.add(handGroup);
+
+            // Persendian Sendi (Joints) - Kita buat 21 bola sendi visual
+            const jointGeo = new THREE.SphereGeometry(0.35, 16, 16);
+            const jointMat = new THREE.MeshStandardMaterial({
+                color: 0x3b82f6,
+                emissive: 0x1e3a8a,
+                roughness: 0.2,
+                metalness: 0.8
+            });
+
+            // Tulang Penghubung (Bones) - Kita buat pipa visual
+            const boneMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                roughness: 0.4,
+                metalness: 0.7
+            });
+
+            // Buat Mesh untuk setiap 21 Landmark Tangan MediaPipe
+            for (let i = 0; i < 21; i++) {
+                const jointMesh = new THREE.Mesh(jointGeo, jointMat.clone());
+                jointMesh.castShadow = true;
+                
+                // Beri warna khusus cerah neon untuk ujung jari Telunjuk (8) & Jempol (4)
+                if (i === 4 || i === 8) {
+                    jointMesh.material.color.setHex(0x10b981); // Hijau neon tanda jepit
+                    jointMesh.material.emissive.setHex(0x064e3b);
+                }
+
+                handGroup.add(jointMesh);
+                handJointMeshes.push(jointMesh);
+            }
+
+            // Buat Struktur Tulang Pipih/Cylinder penghubung antar sendi
+            // Kita hubungkan sendi-sendi sesuai anatomi jari tangan
+            fingerConnections.forEach((finger, fIndex) => {
+                for (let j = 0; j < finger.length - 1; j++) {
+                    const id1 = finger[j];
+                    const id2 = finger[j+1];
+                    const boneKey = `${id1}_${id2}`;
+
+                    const boneGeo = new THREE.CylinderGeometry(0.18, 0.18, 1, 8);
+                    const boneMesh = new THREE.Mesh(boneGeo, boneMat);
+                    boneMesh.castShadow = true;
+                    
+                    handGroup.add(boneMesh);
+                    handJointBones[boneKey] = boneMesh;
+                }
+            });
+        }
+
+        // Memperbarui posisi & orientasi sendi serta tulang visual tangan 3D
+        function updateHandRig(landmarks) {
+            if (!landmarks) {
+                // Sembunyikan tangan 3D jika tidak ada deteksi sensor kamera
+                handGroup.visible = false;
+                return;
+            }
+            handGroup.visible = true;
+
+            // 1. Skala & Geser Posisi Utama Tangan di Game berdasarkan pergelangan tangan (wrist / index 0)
+            const wristLandmark = landmarks[0];
+            
+            // Konversi koordinat kamera (0 ke 1) ke ruang 3D dunia game
+            // Kamera terbalik horizontal, jadi balik sumbu X
+            const worldWristX = (1.0 - wristLandmark.x - 0.5) * 35;
+            const worldWristY = (1.0 - wristLandmark.y) * 18;
+            const worldWristZ = (wristLandmark.z * -30) - 2;
+
+            pointerTargetPos.set(worldWristX, worldWristY, worldWristZ);
+            pointerCurrentPos.lerp(pointerTargetPos, 0.22); // Interpolasi gerakan yang mulus
+
+            // Hitung faktor skala kedalaman tangan
+            const scaleFactor = 28; // Skala jangkauan jemari tangan
+
+            // 2. Tempatkan ke-21 persendian ke posisi koordinat real-time
+            landmarks.forEach((lm, idx) => {
+                const mesh = handJointMeshes[idx];
+                
+                // Cari posisi relatif sendi ini terhadap pergelangan tangan (wrist)
+                const rx = (lm.x - wristLandmark.x) * -scaleFactor; // Balik X karena mirror
+                const ry = (lm.y - wristLandmark.y) * -scaleFactor;
+                const rz = (lm.z - wristLandmark.z) * scaleFactor;
+
+                mesh.position.set(
+                    pointerCurrentPos.x + rx,
+                    pointerCurrentPos.y + ry,
+                    pointerCurrentPos.z + rz
+                );
+            });
+
+            // 3. Posisikan dan regangkan tulang (Cylinder) di antara sendi-sendi
+            fingerConnections.forEach((finger) => {
+                for (let j = 0; j < finger.length - 1; j++) {
+                    const id1 = finger[j];
+                    const id2 = finger[j+1];
+                    const boneKey = `${id1}_${id2}`;
+                    const boneMesh = handJointBones[boneKey];
+
+                    if (boneMesh) {
+                        const pos1 = handJointMeshes[id1].position;
+                        const pos2 = handJointMeshes[id2].position;
+
+                        // Posisikan cylinder di tengah antara dua sendi
+                        const direction = new THREE.Vector3().subVectors(pos2, pos1);
+                        const distance = direction.length();
+                        
+                        boneMesh.position.copy(pos1).addScaledVector(direction, 0.5);
+                        
+                        // Regangkan panjang tulang cylinder sesuai jarak sendi asli
+                        boneMesh.scale.set(1, distance, 1);
+
+                        // Putar tulang silinder agar menghadap tepat ke arah sendi pasangannya
+                        boneMesh.quaternion.setFromUnitVectors(
+                            new THREE.Vector3(0, 1, 0), // Arah default silinder Three.js
+                            direction.clone().normalize()
+                        );
+                    }
+                }
+            });
+
+            // Update posisi dummy klem fisika tepat di antara ujung telunjuk & jempol
+            const thumbTipPos = handJointMeshes[4].position;
+            const indexTipPos = handJointMeshes[8].position;
+            const interactionMidPoint = new THREE.Vector3().addVectors(thumbTipPos, indexTipPos).multiplyScalar(0.5);
+            grabJointBody.position.copy(interactionMidPoint);
+        }
+
+        // --- LOOP ANIMASI DAN FISIKA GAME ---
+        let lastTime = performance.now();
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now();
+            const dt = (time - lastTime) / 1000;
+            lastTime = time;
+
+            // Majukan Simulasi Fisika Bata
+            if (physicsWorld) {
+                physicsWorld.step(Math.min(dt, 0.1));
+            }
+
+            // Sinkronkan Model Visual dengan Engine Fisika
+            for (let i = bricks.length - 1; i >= 0; i--) {
+                const brick = bricks[i];
+                brick.mesh.position.copy(brick.body.position);
+                brick.mesh.rotation.copy(brick.body.quaternion);
+
+                // Buang bata yang terlempar terlalu jauh kebawah
+                if (brick.body.position.y < -15) {
+                    scene.remove(brick.mesh);
+                    physicsWorld.remove(brick.body);
+                    bricks.splice(i, 1);
+                    updateBrickCountUI();
+                }
+            }
+
+            // Update Animasi Partikel Hancur
+            updateParticles(dt);
+
+            // Render Akhir
+            renderer.render(scene, camera);
+        }
+
+        // --- SISTEM PARTIKEL EFEK LEDAKAN ---
+        function createExplosionEffect(position, colorHex) {
+            const particleCount = 20;
+            const geom = new THREE.BoxGeometry(0.3, 0.3, 0.3);
+            
+            for (let i = 0; i < particleCount; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: colorHex,
+                    transparent: true,
+                    opacity: 1
+                });
+                const mesh = new THREE.Mesh(geom, mat);
+                mesh.position.copy(position);
+                
+                const velocity = new THREE.Vector3(
+                    (Math.random() - 0.5) * 16,
+                    (Math.random() * 11) + 6,
+                    (Math.random() - 0.5) * 16
+                );
+                
+                scene.add(mesh);
+                particles.push({
+                    mesh: mesh,
+                    velocity: velocity,
+                    life: 1.0,
+                    decay: (Math.random() * 1.6) + 1.4
+                });
+            }
+        }
+
+        function updateParticles(dt) {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.life -= dt * p.decay;
+                
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    p.mesh.geometry.dispose();
+                    p.mesh.material.dispose();
+                    particles.splice(i, 1);
+                } else {
+                    p.velocity.y -= 9.8 * dt; // Efek Gravitasi
+                    p.mesh.position.addScaledVector(p.velocity, dt);
+                    p.mesh.material.opacity = p.life;
+                    p.mesh.scale.setScalar(p.life);
+                }
+            }
+        }
+
+        // --- INTERAKSI UTAMA: SPAWN, CUBIT & TINJU ---
+
+        function spawnBrick(x, y, z, mass = 1.5) {
+            const bw = 2.4, bh = 0.8, bd = 1.2;
+
+            const brickGeo = new THREE.BoxGeometry(bw, bh, bd);
+            const brickMat = new THREE.MeshStandardMaterial({
+                color: selectedColor,
+                roughness: 0.5,
+                metalness: 0.15
+            });
+            const brickMesh = new THREE.Mesh(brickGeo, brickMat);
+            brickMesh.position.set(x, y, z);
+            brickMesh.castShadow = true;
+            brickMesh.receiveShadow = true;
+            scene.add(brickMesh);
+
+            const brickShape = new CANNON.Box(new CANNON.Vec3(bw / 2, bh / 2, bd / 2));
+            const brickBody = new CANNON.Body({
+                mass: mass,
+                position: new CANNON.Vec3(x, y, z),
+                material: new CANNON.Material({ friction: 0.45, restitution: 0.15 })
+            });
+            brickBody.addShape(brickShape);
+            physicsWorld.addBody(brickBody);
+
+            const brickObj = { mesh: brickMesh, body: brickBody };
+            bricks.push(brickObj);
+            updateBrickCountUI();
+
+            playPopSound();
+            return brickObj;
+        }
+
+        // Menjepit Bata (Aksi Cubit / Pinch)
+        function startPinch() {
+            if (heldBrick) return;
+
+            // Gunakan titik tengah antara ujung jempol dan telunjuk untuk keakuratan
+            const thumbTipPos = handJointMeshes[4].position;
+            const indexTipPos = handJointMeshes[8].position;
+            const actionPos = new THREE.Vector3().addVectors(thumbTipPos, indexTipPos).multiplyScalar(0.5);
+
+            let closestBrick = null;
+            let minDist = 3.2; // Toleransi jarak jangkauan cubitan jari
+
+            for (let brick of bricks) {
+                const dist = actionPos.distanceTo(brick.body.position);
+                if (dist < minDist) {
+                    minDist = dist;
+                    closestBrick = brick;
+                }
+            }
+
+            if (closestBrick) {
+                heldBrick = closestBrick;
+                const globalPivot = new CANNON.Vec3().copy(actionPos);
+                
+                heldJoint = new CANNON.PointToPointConstraint(
+                    grabJointBody,
+                    new CANNON.Vec3(0, 0, 0),
+                    heldBrick.body,
+                    heldBrick.body.pointToLocalFrame(globalPivot)
+                );
+                physicsWorld.addConstraint(heldJoint);
+                
+                // Ubah warna ujung telapak menjadi hijau mengunci menyala
+                handJointMeshes[4].material.color.setHex(0x34d399);
+                handJointMeshes[8].material.color.setHex(0x34d399);
+            } else {
+                // Cubitan udara kosong: Melahirkan bata tepat di ujung cubitan tangan!
+                const newBrick = spawnBrick(actionPos.x, actionPos.y, actionPos.z, 1.5);
+                heldBrick = newBrick;
+
+                heldJoint = new CANNON.PointToPointConstraint(
+                    grabJointBody,
+                    new CANNON.Vec3(0, 0, 0),
+                    heldBrick.body,
+                    new CANNON.Vec3(0, 0, 0)
+                );
+                physicsWorld.addConstraint(heldJoint);
+                
+                handJointMeshes[4].material.color.setHex(0x34d399);
+                handJointMeshes[8].material.color.setHex(0x34d399);
+            }
+        }
+
+        function releasePinch() {
+            if (heldJoint) {
+                physicsWorld.removeConstraint(heldJoint);
+                heldJoint = null;
+            }
+            heldBrick = null;
+            
+            // Kembalikan warna ujung jari ke hijau neon semula
+            handJointMeshes[4].material.color.setHex(0x10b981);
+            handJointMeshes[8].material.color.setHex(0x10b981);
+        }
+
+        // Hantaman Ledakan Tinju (Aksi Fist / Punch)
+        function executePunchExplosion() {
+            playExplosionSound();
+            
+            // Pusat ledakan di posisi sendi buku tengah telapak tangan (Knuckle / index 9)
+            const explosionCenter = handJointMeshes[9].position;
+            createExplosionEffect(explosionCenter, 0xffaa00);
+
+            const punchRadius = 9.0;
+            const punchStrength = 430.0;
+
+            bricks.forEach(brick => {
+                const bPos = new THREE.Vector3().copy(brick.body.position);
+                const distance = explosionCenter.distanceTo(bPos);
+
+                if (distance < punchRadius) {
+                    const forceDir = new THREE.Vector3().subVectors(bPos, explosionCenter).normalize();
+                    const intensity = (1.0 - (distance / punchRadius)) * punchStrength;
+                    
+                    const impulse = new CANNON.Vec3(
+                        forceDir.x * intensity,
+                        (forceDir.y * intensity) + (intensity * 0.35),
+                        forceDir.z * intensity
+                    );
+                    
+                    brick.body.wakeUp();
+                    brick.body.applyImpulse(impulse, brick.body.position);
+                    
+                    if (Math.random() > 0.35) {
+                        createExplosionEffect(brick.body.position, brick.mesh.material.color.getHex());
+                    }
+                }
+            });
+
+            // Beri visual kilatan marah warna merah menyala pada seluruh sendi tangan
+            handJointMeshes.forEach(mesh => {
+                mesh.material.color.setHex(0xf87171);
+                mesh.material.emissive.setHex(0x7f1d1d);
+            });
+            
+            setTimeout(() => {
+                handJointMeshes.forEach((mesh, idx) => {
+                    if (idx === 4 || idx === 8) {
+                        mesh.material.color.setHex(0x10b981);
+                        mesh.material.emissive.setHex(0x064e3b);
+                    } else {
+                        mesh.material.color.setHex(0x3b82f6);
+                        mesh.material.emissive.setHex(0x1e3a8a);
+                    }
+                });
+            }, 250);
+        }
+
+        // --- GENERATOR STRUKTUR BATA ---
+        function clearAllBricks() {
+            bricks.forEach(b => {
+                scene.remove(b.mesh);
+                physicsWorld.remove(b.body);
+            });
+            bricks = [];
+            updateBrickCountUI();
+            playPopSound();
+        }
+
+        function generateStructure(type) {
+            clearAllBricks();
+            initAudio();
+
+            const bw = 2.4, bh = 0.8, bd = 1.2;
+
+            if (type === 'wall') {
+                const rows = 6;
+                const cols = 7;
+                const startX = -((cols - 1) * bw) / 2;
+
+                for (let r = 0; r < rows; r++) {
+                    const isOffset = r % 2 === 1;
+                    const maxCols = isOffset ? cols - 1 : cols;
+                    const offsetShift = isOffset ? bw / 2 : 0;
+
+                    for (let c = 0; c < maxCols; c++) {
+                        const x = startX + offsetShift + (c * bw);
+                        const y = (r * bh) + (bh / 2);
+                        const z = (Math.random() - 0.5) * 0.05;
+                        spawnBrick(x, y, z);
+                    }
+                }
+            } else if (type === 'tower') {
+                const layers = 9;
+                const radius = 3.6;
+
+                for (let l = 0; l < layers; l++) {
+                    const angleOffset = (l % 2) * (Math.PI / 6);
+                    const bricksPerLayer = 8;
+
+                    for (let i = 0; i < bricksPerLayer; i++) {
+                        const angle = (i * (Math.PI * 2) / bricksPerLayer) + angleOffset;
+                        const x = Math.cos(angle) * radius;
+                        const z = Math.sin(angle) * radius;
+                        const y = (l * bh) + (bh / 2);
+
+                        const brick = spawnBrick(x, y, z);
+                        brick.body.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), -angle);
+                        brick.mesh.quaternion.copy(brick.body.quaternion);
+                    }
+                }
+            } else if (type === 'pyramid') {
+                const baseSize = 6;
+
+                for (let level = 0; level < baseSize; level++) {
+                    const count = baseSize - level;
+                    const y = (level * bh) + (bh / 2);
+
+                    for (let xIdx = 0; xIdx < count; xIdx++) {
+                        for (let zIdx = 0; zIdx < count; zIdx++) {
+                            const x = -((count - 1) * bw) / 2 + (xIdx * bw);
+                            const z = -((count - 1) * bd) / 2 + (zIdx * bd);
+                            spawnBrick(x, y, z);
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- PEMASANGAN DETEKTOR KAMERA MEDIAPIPE HANDS ---
+        function setupMediaPipe() {
+            const videoElement = document.getElementById('webcam-video');
+            const canvasElement = document.getElementById('webcam-canvas');
+            const canvasCtx = canvasElement.getContext('2d');
+            const cameraStatusTxt = document.getElementById('camera-status');
+
+            const hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.7
+            });
+
+            hands.onResults((results) => {
+                if (canvasElement.width !== videoElement.videoWidth) {
+                    canvasElement.width = videoElement.videoWidth;
+                    canvasElement.height = videoElement.videoHeight;
+                }
+
+                canvasCtx.save();
+                canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+                canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+                if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                    const landmarks = results.multiHandLandmarks[0];
+                    drawMinimalHandOverlay(canvasCtx, landmarks);
+
+                    // Hubungkan sendi visual 3D ke data MediaPipe
+                    updateHandRig(landmarks);
+
+                    // Deteksi Gestur Berdasarkan Sendi Asli
+                    const wrist = landmarks[0];
+                    const thumbTip = landmarks[4];
+                    const indexTip = landmarks[8];
+                    
+                    // Jarak cubit ujung jempol ke ujung telunjuk
+                    const dx = thumbTip.x - indexTip.x;
+                    const dy = thumbTip.y - indexTip.y;
+                    const dz = thumbTip.z - indexTip.z;
+                    const pinchDistance = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+                    // Deteksi kepalan tangan tinju
+                    let totalTipDist = 0;
+                    const fingerTips = [8, 12, 16, 20];
+                    fingerTips.forEach(idx => {
+                        const tip = landmarks[idx];
+                        const fdx = tip.x - wrist.x;
+                        const fdy = tip.y - wrist.y;
+                        totalTipDist += Math.sqrt(fdx*fdx + fdy*fdy);
+                    });
+                    const averageTipDistance = totalTipDist / 4;
+
+                    const isFist = averageTipDistance < 0.23;
+
+                    if (isFist) {
+                        document.getElementById('current-mode').textContent = "PENGHANCUR!";
+                        document.getElementById('current-mode').className = "text-red-500 font-extrabold animate-pulse";
+                        
+                        if (!lastFistState) {
+                            executePunchExplosion();
+                        }
+                    } else {
+                        const isPinching = pinchDistance < 0.075; // Rentang cubit yang nyaman di udara
+                        
+                        if (isPinching) {
+                            document.getElementById('current-mode').textContent = "CUBIT / TARIK";
+                            document.getElementById('current-mode').className = "text-emerald-400 font-bold";
+                            startPinch();
+                        } else {
+                            document.getElementById('current-mode').textContent = "Navigasi Bebas";
+                            document.getElementById('current-mode').className = "text-blue-400";
+                            releasePinch();
+                        }
+                    }
+
+                    lastFistState = isFist;
+                } else {
+                    // Sembunyikan tangan jika tangan tidak tampak di depan kamera
+                    updateHandRig(null);
+                    releasePinch();
+                    lastFistState = false;
+                }
+                canvasCtx.restore();
+            });
+
+            cameraUtilsInstance = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({ image: videoElement });
+                },
+                width: 320,
+                height: 240
+            });
+
+            cameraUtilsInstance.start()
+                .then(() => {
+                    isCameraActive = true;
+                    cameraStatusTxt.innerHTML = `<span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span> Sensor Tangan Aktif`;
+                    cameraStatusTxt.className = "flex items-center gap-1.5 font-bold text-emerald-500";
+                    
+                    document.getElementById('start-overlay').style.opacity = '0';
+                    setTimeout(() => {
+                        document.getElementById('start-overlay').style.display = 'none';
+                    }, 500);
+                })
+                .catch(err => {
+                    console.error("Gagal membuka kamera: ", err);
+                    cameraStatusTxt.innerHTML = `<span class="h-2.5 w-2.5 rounded-full bg-red-500"></span> Kamera Terputus`;
+                    cameraStatusTxt.className = "flex items-center gap-1.5 font-bold text-red-500";
+                    alert("Gagal mendeteksi kamera. Memulai otomatis menggunakan mode simulasi mouse.");
+                    startAppMouseOnly();
+                });
+        }
+
+        // Gambar kerangka sederhana di video melayang
+        function drawMinimalHandOverlay(ctx, landmarks) {
+            ctx.strokeStyle = '#3b82f6';
+            ctx.lineWidth = 2.5;
+            
+            const connections = [
+                [0, 1], [1, 2], [2, 3], [3, 4],
+                [0, 5], [5, 6], [6, 7], [7, 8],
+                [5, 9], [9, 10], [10, 11], [11, 12],
+                [9, 13], [13, 14], [14, 15], [15, 16],
+                [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
+            ];
+
+            ctx.beginPath();
+            connections.forEach(([p1, p2]) => {
+                const pt1 = landmarks[p1];
+                const pt2 = landmarks[p2];
+                ctx.moveTo(pt1.x * ctx.canvas.width, pt1.y * ctx.canvas.height);
+                ctx.lineTo(pt2.x * ctx.canvas.width, pt2.y * ctx.canvas.height);
+            });
+            ctx.stroke();
+
+            landmarks.forEach((pt, idx) => {
+                ctx.beginPath();
+                ctx.arc(pt.x * ctx.canvas.width, pt.y * ctx.canvas.height, 3.5, 0, 2 * Math.PI);
+                ctx.fillStyle = (idx === 4 || idx === 8) ? '#10b981' : '#fbbf24';
+                ctx.fill();
+            });
+        }
+
+        // --- SISTEM SIMULATOR MOUSE (JIKA TANPA KAMERA) ---
+        function onMouseMove(event) {
+            if (isCameraActive) return; // Prioritaskan sensor tangan kamera jika aktif
+
+            mousePos.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mousePos.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mousePos, camera);
+            const intersection = new THREE.Vector3();
+            raycaster.ray.intersectPlane(planeForMouse, intersection);
+            
+            if (intersection) {
+                intersection.x = THREE.MathUtils.clamp(intersection.x, -20, 20);
+                intersection.z = THREE.MathUtils.clamp(intersection.z, -20, 20);
+                intersection.y = 5.0;
+
+                pointerTargetPos.copy(intersection);
+                pointerCurrentPos.lerp(pointerTargetPos, 0.25);
+
+                // Buat simulasi rig tangan kaku horizontal menghadap ke depan
+                handGroup.visible = true;
+                handJointMeshes.forEach((mesh, idx) => {
+                    // Buat formasi melingkar rata di sekitar pointer
+                    const angle = (idx / 21) * Math.PI * 2;
+                    const rx = Math.cos(angle) * 1.5;
+                    const rz = Math.sin(angle) * 1.5;
+                    mesh.position.set(
+                        pointerCurrentPos.x + rx,
+                        pointerCurrentPos.y,
+                        pointerCurrentPos.z + rz
+                    );
+                });
+
+                grabJointBody.position.copy(pointerCurrentPos);
+            }
+        }
+
+        function onMouseDown(event) {
+            initAudio();
+            if (isCameraActive) return;
+
+            if (event.button === 0) {
+                isMouseDown = true;
+                // Simulasikan merapatkan jari jempol & telunjuk visual ke pusat
+                const thumbTip = handJointMeshes[4];
+                const indexTip = handJointMeshes[8];
+                thumbTip.position.copy(pointerCurrentPos);
+                indexTip.position.copy(pointerCurrentPos);
+
+                startPinch();
+            } else if (event.button === 2) {
+                executePunchExplosion();
+            }
+        }
+
+        function onMouseUp(event) {
+            if (isCameraActive) return;
+
+            if (event.button === 0) {
+                isMouseDown = false;
+                releasePinch();
+            }
+        }
+
+        function onKeyDown(event) {
+            if (event.code === 'Space') {
+                executePunchExplosion();
+            }
+        }
+
+        function setBrickColor(hexStr) {
+            selectedColor = parseInt(hexStr.replace('#', '0x'));
+            document.querySelectorAll('.color-btn').forEach(btn => {
+                btn.classList.remove('border-white');
+                btn.classList.add('border-transparent');
+            });
+            event.target.classList.add('border-white');
+            event.target.classList.remove('border-transparent');
+            playPopSound();
+        }
+
+        function updateBrickCountUI() {
+            document.getElementById('brick-count').textContent = bricks.length;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- GERBANG PEMILIHAN MODE ---
+        function startAppWithCamera() {
+            initAudio();
+            init3DAndPhysics();
+            setupMediaPipe();
+            generateStructure('wall');
+        }
+
+        function startAppMouseOnly() {
+            initAudio();
+            init3DAndPhysics();
+            
+            document.getElementById('webcam-container').style.display = 'none';
+            const cameraStatusTxt = document.getElementById('camera-status');
+            cameraStatusTxt.innerHTML = `<span class="h-2 w-2 rounded-full bg-slate-500"></span> Mode Mouse`;
+            cameraStatusTxt.className = "flex items-center gap-1.5 font-bold text-slate-400";
+
+            document.getElementById('start-overlay').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('start-overlay').style.display = 'none';
+            }, 500);
+
+            generateStructure('wall');
+        }
+
+        document.getElementById('toggle-cam-size').addEventListener('click', () => {
+            const container = document.getElementById('webcam-container');
+            const icon = document.getElementById('cam-toggle-icon');
+            if (container.classList.contains('minimized')) {
+                container.classList.remove('minimized');
+                icon.className = "fa-solid fa-compress-alt";
+            } else {
+                container.classList.add('minimized');
+                icon.className = "fa-solid fa-expand-alt";
+            }
+        });
+    </script>
+</body>
+</html>
+
+```
